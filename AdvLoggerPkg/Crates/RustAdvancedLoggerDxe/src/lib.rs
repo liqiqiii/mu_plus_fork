@@ -37,7 +37,7 @@ use core::{
     fmt::{self, Write},
     ops::Deref,
     ptr,
-    sync::atomic::{AtomicPtr, Ordering},
+    sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
 };
 use r_efi::efi;
 
@@ -45,6 +45,12 @@ use boot_services::{self, protocol_handler::Protocol};
 
 //Global static logger instance - this is a singleton.
 static LOGGER: AdvancedLogger = AdvancedLogger::new();
+
+// Debug print error level mask - controls which debug levels are logged.
+// Default is all levels enabled (0xFFFFFFFF) for backward compatibility.
+// Use set_debug_level() to configure filtering at runtime, e.g.:
+//   set_debug_level(DEBUG_ERROR | DEBUG_WARN | DEBUG_INFO);
+static DEBUG_PRINT_ERROR_LEVEL: AtomicUsize = AtomicUsize::new(0xFFFFFFFF);
 
 /// Standard UEFI DEBUG_INIT level.
 pub const DEBUG_INIT: usize = 0x00000001;
@@ -147,9 +153,30 @@ pub unsafe fn init_debug(efi_boot_services: *mut efi::BootServices) {
     LOGGER.init(&standard_boot_services);
 }
 
+/// Sets the debug print error level mask, controlling which debug levels are logged.
+/// Only messages whose level has at least one bit in common with the mask will be logged.
+/// This is the Rust equivalent of `PcdDebugPrintErrorLevel` used by the C `DebugLib`.
+///
+/// # Example
+/// ```no_run
+/// use rust_advanced_logger_dxe::{set_debug_level, DEBUG_ERROR, DEBUG_INFO, DEBUG_WARN};
+/// // Only log ERROR, WARN, and INFO messages (same as PcdDebugPrintErrorLevel = 0x80000042)
+/// set_debug_level(DEBUG_ERROR | DEBUG_WARN | DEBUG_INFO);
+/// ```
+pub fn set_debug_level(level: usize) {
+    DEBUG_PRINT_ERROR_LEVEL.store(level, Ordering::SeqCst);
+}
+
+/// Returns the current debug print error level mask.
+pub fn get_debug_level() -> usize {
+    DEBUG_PRINT_ERROR_LEVEL.load(Ordering::SeqCst)
+}
+
 #[doc(hidden)]
 pub fn _log(level: usize, args: fmt::Arguments) {
-    LOGGER.log(level, args)
+    if (level & DEBUG_PRINT_ERROR_LEVEL.load(Ordering::Relaxed)) != 0 {
+        LOGGER.log(level, args)
+    }
 }
 
 #[cfg(not(test))]
@@ -181,7 +208,9 @@ mod no_std_debug {
     #[macro_export]
     macro_rules! debug {
       ($level:expr, $($arg:tt)*) => {
-          $crate::_log($level, format_args!($($arg)*))
+          if ($level & $crate::get_debug_level()) != 0 {
+              $crate::_log($level, format_args!($($arg)*))
+          }
       }
   }
 }

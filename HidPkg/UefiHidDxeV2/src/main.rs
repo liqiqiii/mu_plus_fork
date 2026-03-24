@@ -20,7 +20,7 @@ mod uefi_entry {
 
     use r_efi::{efi, system};
 
-    use rust_advanced_logger_dxe::{DEBUG_ERROR, debugln, init_debug};
+    use rust_advanced_logger_dxe::{DEBUG_ERROR, DEBUG_INFO, DEBUG_WARN, debugln, init_debug, set_debug_level};
     use rust_boot_services_allocator_dxe::GLOBAL_ALLOCATOR;
     use uefi_hid_dxe_v2::{
         BOOT_SERVICES, RUNTIME_SERVICES,
@@ -62,6 +62,10 @@ mod uefi_entry {
             GLOBAL_ALLOCATOR.init((*system_table).boot_services);
             init_debug((*system_table).boot_services);
         }
+
+        // Configure debug output filtering to match platform PcdDebugPrintErrorLevel.
+        // This ensures Rust debug output respects the same level mask as C DebugLib.
+        set_debug_level(DEBUG_ERROR | DEBUG_WARN | DEBUG_INFO);
 
         let hid_io_factory = Box::new(UefiHidIoFactory::new(&BOOT_SERVICES, image_handle));
         let receiver_factory = Box::new(UefiReceivers { boot_services: &BOOT_SERVICES, agent: image_handle });
